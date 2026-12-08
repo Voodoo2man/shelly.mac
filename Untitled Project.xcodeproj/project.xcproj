@@ -63,6 +63,8 @@
         "ENABLE_USER_SELECTED_FILES": "readonly",
         "GENERATE_INFOPLIST_FILE": "YES",
         "INFOPLIST_FILE": "MyApp/Info.plist",
+        "INFOPLIST_KEY_CFBundleDisplayName": "Shelly Studio",
+        "INFOPLIST_KEY_CFBundleName": "Shelly Studio",
         "INFOPLIST_KEY_NSLocalNetworkUsageDescription": "Shelly Scanner sucht Shelly-Geräte in deinem lokalen Netzwerk.",
         "INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]": "YES",
         "INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphonesimulator*]": "YES",

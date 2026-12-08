@@ -1,4 +1,4 @@
-# Shelly Mac
+# Shelly Studio
 
 Native SwiftUI macOS app for discovering and managing Shelly devices on a local network.
 
