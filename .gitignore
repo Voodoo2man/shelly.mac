@@ -1,0 +1,7 @@
+## Xcode / macOS
+.DS_Store
+DerivedData/
+build/
+
+## Per-user Xcode state
+**/xcuserdata/
