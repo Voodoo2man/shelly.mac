@@ -331,7 +331,7 @@ final class DeviceScanner {
         let browser = NWBrowser(for: .bonjour(type: "_http._tcp", domain: "local."), using: .tcp)
         self.browser = browser
         browser.stateUpdateHandler = { [weak self] state in
-            Task { @MainActor in
+            Task { @MainActor [weak self] in
                 guard let self, self.scanSessionID == sessionID else { return }
                 if case .failed(let error) = state {
                     self.errorMessage = error.localizedDescription
@@ -340,7 +340,8 @@ final class DeviceScanner {
             }
         }
         browser.browseResultsChangedHandler = { [weak self] results, _ in
-            Task { @MainActor in
+            guard let self else { return }
+            Task { @MainActor [weak self] in
                 guard let self, self.scanSessionID == sessionID else { return }
                 for result in results {
                     guard case let .service(name, _, _, _) = result.endpoint else { continue }
