@@ -130,6 +130,22 @@ private enum ShellyStatusParser {
                     brightness: nil,
                     position: number(state["current_pos"]) ?? number(state["pos"])
                 ))
+            } else if key == "em:0" {
+                for phase in ["a", "b", "c"] {
+                    let phaseTitle = "Phase \(phase.uppercased())"
+                    components.append(ShellyComponentSummary(
+                        id: "em:0:\(phase)",
+                        title: componentNames["em:0:\(phase)"] ?? phaseTitle,
+                        type: "energy",
+                        isOn: nil,
+                        powerWatts: number(state["\(phase)_act_power"]),
+                        voltageVolts: number(state["\(phase)_voltage"]),
+                        currentAmps: number(state["\(phase)_current"]),
+                        energyWattHours: nil,
+                        brightness: nil,
+                        position: nil
+                    ))
+                }
             }
         }
         return ShellyDeviceSummary(components: components, isReachable: true, firmwareUpdate: firmwareUpdateInfo(status, appHint: appHint, installedFirmware: installedFirmware))
@@ -1221,8 +1237,10 @@ private struct DeviceDashboard: View {
     let onSelect: (ShellyDevice) -> Void
     @AppStorage("shellyRoomNames") private var storedRoomNames = "[]"
     @AppStorage("shellyDeviceRooms") private var storedDeviceRooms = "{}"
+    @AppStorage("shellyExcludedPowerSources") private var storedExcludedPowerSources = "[]"
     @State private var grouping: DashboardGrouping = .none
     @State private var isManagingRooms = false
+    @State private var isChoosingPowerSources = false
 
     private var roomNames: [String] {
         ((try? JSONDecoder().decode([String].self, from: Data(storedRoomNames.utf8))) ?? [])
@@ -1231,6 +1249,14 @@ private struct DeviceDashboard: View {
 
     private var deviceRooms: [String: String] {
         (try? JSONDecoder().decode([String: String].self, from: Data(storedDeviceRooms.utf8))) ?? [:]
+    }
+
+    private var excludedPowerSourceIDs: Set<String> {
+        Set((try? JSONDecoder().decode([String].self, from: Data(storedExcludedPowerSources.utf8))) ?? [])
+    }
+
+    private var powerSourceDevices: [ShellyDevice] {
+        devices.filter { scanner.liveSummaries[$0.host]?.totalPowerWatts != nil }
     }
 
     private var groupedDevices: [DashboardDeviceGroup] {
@@ -1295,7 +1321,27 @@ private struct DeviceDashboard: View {
     }
 
     private var totalPower: Double {
-        scanner.liveSummaries.values.compactMap(\.totalPowerWatts).reduce(0, +)
+        devices
+            .filter { !excludedPowerSourceIDs.contains($0.id) }
+            .compactMap { scanner.liveSummaries[$0.host]?.totalPowerWatts }
+            .reduce(0, +)
+    }
+
+    private var includedPowerSourceCount: Int {
+        powerSourceDevices.filter { !excludedPowerSourceIDs.contains($0.id) }.count
+    }
+
+    private func togglePowerSource(_ device: ShellyDevice) {
+        var excluded = excludedPowerSourceIDs
+        if excluded.contains(device.id) {
+            excluded.remove(device.id)
+        } else {
+            excluded.insert(device.id)
+        }
+        storedExcludedPowerSources = String(
+            data: (try? JSONEncoder().encode(excluded.sorted())) ?? Data("[]".utf8),
+            encoding: .utf8
+        ) ?? "[]"
     }
 
     private var activeComponentCount: Int {
@@ -1375,13 +1421,74 @@ private struct DeviceDashboard: View {
                             icon: "power",
                             tint: .orange
                         )
-                        DashboardMetricCard(
-                            title: "Momentanverbrauch",
-                            value: "\(totalPower.formatted(.number.precision(.fractionLength(1)))) W",
-                            detail: "gemessene Gesamtleistung",
-                            icon: "bolt.fill",
-                            tint: .yellow
-                        )
+                        Button {
+                            isChoosingPowerSources = true
+                        } label: {
+                            DashboardMetricCard(
+                                title: "Momentanverbrauch",
+                                value: "\(totalPower.formatted(.number.precision(.fractionLength(1)))) W",
+                                detail: "\(includedPowerSourceCount) Shellys einbezogen · Auswahl öffnen",
+                                icon: "bolt.fill",
+                                tint: .yellow
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .popover(isPresented: $isChoosingPowerSources, arrowEdge: .bottom) {
+                            VStack(alignment: .leading, spacing: 10) {
+                                Text("Quellen für Momentanverbrauch")
+                                    .font(.headline)
+                                Text("Wähle die Shellys aus, deren Leistung in die Summe eingeht.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                Divider()
+                                if powerSourceDevices.isEmpty {
+                                    ContentUnavailableView(
+                                        "Keine Messwerte verfügbar",
+                                        systemImage: "bolt.slash",
+                                        description: Text("Sobald Shellys aktuelle Leistungswerte melden, erscheinen sie hier.")
+                                    )
+                                    .frame(width: 320)
+                                } else {
+                                    ScrollView {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            ForEach(powerSourceDevices) { device in
+                                                Button {
+                                                    togglePowerSource(device)
+                                                } label: {
+                                                    HStack(spacing: 9) {
+                                                        Image(systemName: excludedPowerSourceIDs.contains(device.id)
+                                                              ? "circle"
+                                                              : "checkmark.circle.fill")
+                                                            .foregroundStyle(excludedPowerSourceIDs.contains(device.id)
+                                                                             ? Color.secondary
+                                                                             : Color.accentColor)
+                                                        VStack(alignment: .leading, spacing: 2) {
+                                                            Text(device.name)
+                                                            Text(device.model)
+                                                                .font(.caption)
+                                                                .foregroundStyle(.secondary)
+                                                        }
+                                                        Spacer()
+                                                        if let watts = scanner.liveSummaries[device.host]?.totalPowerWatts {
+                                                            Text("\(watts.formatted(.number.precision(.fractionLength(1)))) W")
+                                                                .font(.caption.monospacedDigit())
+                                                                .foregroundStyle(.secondary)
+                                                        }
+                                                    }
+                                                    .contentShape(Rectangle())
+                                                    .padding(.horizontal, 8)
+                                                    .padding(.vertical, 6)
+                                                }
+                                                .buttonStyle(.plain)
+                                            }
+                                        }
+                                    }
+                                    .frame(width: 320)
+                                    .frame(maxHeight: 300)
+                                }
+                            }
+                            .padding(14)
+                        }
                     }
                 }
             }
@@ -2018,6 +2125,7 @@ private struct CredentialsSettings: View {
     let devices: [ShellyDevice]
     let onApply: () -> Void
     @State private var rules: [CredentialRule]
+    @State private var saveError: String?
 
     init(credentials: CredentialsStore, devices: [ShellyDevice], onApply: @escaping () -> Void) {
         self.credentials = credentials
@@ -2116,22 +2224,34 @@ private struct CredentialsSettings: View {
             }
 
             HStack {
-                Text("Gilt nur für diese App-Sitzung.")
+                Text("Wird verschlüsselt im macOS-Schlüsselbund gespeichert.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
                 Button("Abbrechen") { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button("Anwenden") {
-                    credentials.apply(rules: rules)
-                    onApply()
-                    dismiss()
+                    do {
+                        try credentials.apply(rules: rules)
+                        onApply()
+                        dismiss()
+                    } catch {
+                        saveError = error.localizedDescription
+                    }
                 }
                 .keyboardShortcut(.defaultAction)
             }
         }
         .padding(22)
         .frame(minWidth: 520, idealWidth: 520, maxWidth: 520, minHeight: 400, maxHeight: 620)
+        .alert("Zugangsdaten konnten nicht gespeichert werden", isPresented: Binding(
+            get: { saveError != nil },
+            set: { if !$0 { saveError = nil } }
+        )) {
+            Button("OK", role: .cancel) { saveError = nil }
+        } message: {
+            Text(saveError ?? "Bitte prüfe den Zugriff auf den macOS-Schlüsselbund.")
+        }
     }
 
     private func addRule(_ scope: CredentialScope) {
@@ -2345,11 +2465,21 @@ private struct DeviceStatusPanel: View {
                                       systemImage: "bolt.fill")
                                     .font(.title3.weight(.semibold))
                             }
-                            ForEach(summary.components) { component in
-                                if let power = component.powerWatts {
+                            ForEach(summary.components.filter { $0.type == "energy" || $0.powerWatts != nil }) { component in
+                                if component.powerWatts != nil || component.currentAmps != nil {
                                     LabeledContent(component.title) {
-                                        Text("\(power.formatted(.number.precision(.fractionLength(1)))) W")
-                                            .monospacedDigit()
+                                        VStack(alignment: .trailing, spacing: 2) {
+                                            if let power = component.powerWatts {
+                                                Text("\(power.formatted(.number.precision(.fractionLength(1)))) W")
+                                                    .monospacedDigit()
+                                            }
+                                            if let current = component.currentAmps {
+                                                Text("\(current.formatted(.number.precision(.fractionLength(2)))) A")
+                                                    .font(.caption)
+                                                    .foregroundStyle(.secondary)
+                                                    .monospacedDigit()
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -2368,7 +2498,7 @@ private struct DeviceStatusPanel: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     } else {
                         VStack(alignment: .leading, spacing: 8) {
-                            ForEach(summary.components) { component in
+                            ForEach(summary.components.filter { $0.type != "energy" }) { component in
                                 HStack {
                                     Label(component.title, systemImage: component.type == "cover" ? "blinds.horizontal.closed" : component.type == "light" ? "lightbulb" : "powerplug")
                                     Spacer()

@@ -1,8 +1,9 @@
 import Foundation
 import Observation
 import CryptoKit
+import Security
 
-enum CredentialScope: String, CaseIterable, Identifiable {
+enum CredentialScope: String, CaseIterable, Identifiable, Codable {
     case otherDevices
     case deviceType
     case device
@@ -18,7 +19,7 @@ enum CredentialScope: String, CaseIterable, Identifiable {
     }
 }
 
-struct CredentialRule: Identifiable, Hashable {
+struct CredentialRule: Identifiable, Hashable, Codable {
     let id: UUID
     var scope: CredentialScope
     var targets: Set<String>
@@ -45,9 +46,54 @@ final class CredentialsStore {
     private(set) var rules: [CredentialRule] = []
     private(set) var revision = 0
 
-    func apply(rules: [CredentialRule]) {
+    private let keychainService = "com.voodoo2man.shelly-studio"
+    private let keychainAccount = "credential-rules"
+
+    init() {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService,
+            kSecAttrAccount as String: keychainAccount,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+              let data = result as? Data,
+              let savedRules = try? JSONDecoder().decode([CredentialRule].self, from: data) else {
+            return
+        }
+        rules = savedRules
+    }
+
+    func apply(rules: [CredentialRule]) throws {
+        let data = try JSONEncoder().encode(rules)
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService,
+            kSecAttrAccount as String: keychainAccount
+        ]
+        let updates: [String: Any] = [kSecValueData as String: data]
+        var status = SecItemUpdate(query as CFDictionary, updates as CFDictionary)
+        if status == errSecItemNotFound {
+            var item = query
+            item[kSecValueData as String] = data
+            item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+            status = SecItemAdd(item as CFDictionary, nil)
+        }
+        guard status == errSecSuccess else {
+            throw KeychainSaveError(status: status)
+        }
         self.rules = rules
         revision += 1
+    }
+
+    private struct KeychainSaveError: LocalizedError {
+        let status: OSStatus
+
+        var errorDescription: String? {
+            "Der macOS-Schlüsselbund hat das Speichern abgelehnt (Fehler \(status))."
+        }
     }
 
     func credentials(for device: ShellyDevice) -> (username: String?, password: String?) {
